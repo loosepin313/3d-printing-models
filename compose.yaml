@@ -1,0 +1,31 @@
+# Reproducible local dev + render containers.
+#
+# `docker compose up -d dev` starts an interactive dev container (also used by
+# the VS Code devcontainer). `docker compose run --rm render task render:preview`
+# runs a one-shot render.
+#
+# Apple Silicon: set DOCKER_PLATFORM=linux/amd64 (default here) because
+# Blender has no official Linux arm64 build.
+x-render-common: &render-common
+  build:
+    context: .
+    dockerfile: docker/Dockerfile
+    args:
+      USER_UID: ${USER_UID:-1000}
+      USER_GID: ${USER_GID:-1000}
+  image: ${IMAGE:-3d-printing-models-render:local}
+  platform: ${DOCKER_PLATFORM:-linux/amd64}
+  working_dir: /workspace
+  volumes:
+    - .:/workspace
+
+services:
+  dev:
+    <<: *render-common
+    command: ["sleep", "infinity"]
+    stdin_open: true
+    tty: true
+
+  render:
+    <<: *render-common
+    command: ["bash", "-lc", "task render:preview"]

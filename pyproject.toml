@@ -1,0 +1,36 @@
+[project]
+name = "3d-printing-models-tooling"
+version = "0.0.0"
+description = "Repository validation, linting and render tooling for Chris Harris's 3D printing models"
+requires-python = ">=3.11"
+dependencies = [
+    "litellm>=1.115.1",
+    "python-dotenv>=1.2.5",
+]
+
+[dependency-groups]
+dev = [
+    "prek==0.6.2",
+    "ruff==0.17.8",
+    "PyYAML==6.0.5",
+    "pytest==9.2.0",
+    "Pillow>=11.0.0",
+    "numpy>=2.0.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 124
+target-version = "py311"
+extend-exclude = [".venv", "renders/out", "renders/gallery", "renders/build"]
+
+[tool.ruff.lint]
+# Keep the initial rule set conservative so the render pipeline can land
+# alongside this tooling without style churn.
+select = ["E4", "E7", "E9", "F"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

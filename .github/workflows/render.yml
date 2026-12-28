@@ -1,0 +1,171 @@
+name: Render gallery
+
+# Builds product renders on commits: a fast preview smoke test for every push
+# and pull request (plus lightweight blockout/clip smokes once the render
+# pipeline stages land), and a full final-tier gallery on manual dispatch or
+# tags.
+on:
+  push:
+    branches: [main, "mattwilmott-*", "feat/*"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: Model folder to render (empty = all models)
+        required: false
+        default: ""
+      style:
+        description: Style override (empty = curated set)
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: render-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  detect:
+    name: Detect render pipeline
+    runs-on: ubuntu-latest
+    outputs:
+      available: ${{ steps.detect.outputs.available }}
+      blockout: ${{ steps.detect.outputs.blockout }}
+      clip: ${{ steps.detect.outputs.clip }}
+      ffmpeg: ${{ steps.detect.outputs.ffmpeg }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: detect
+        run: |
+          emit() { echo "$1=$2" >> "$GITHUB_OUTPUT"; }
+          [ -f renders/scripts/render_model.py ] && emit available true || emit available false
+          [ -f renders/scripts/blockout.py ] && emit blockout true || emit blockout false
+          { [ -f renders/scripts/render_clip.py ] || [ -f renders/scripts/render_360.py ]; } \
+            && emit clip true || emit clip false
+          if grep -q -E '\bffmpeg\b' docker/Dockerfile 2>/dev/null; then
+            emit ffmpeg true
+          else
+            emit ffmpeg false
+          fi
+
+  preview:
+    name: Preview render smoke test
+    needs: detect
+    if: needs.detect.outputs.available == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build render container
+        run: docker build -f docker/Dockerfile -t 3d-printing-models-render:ci .
+
+      - name: Render a preview frame
+        run: |
+          docker run --rm -v "$PWD":/workspace -w /workspace 3d-printing-models-render:ci \
+            task render:preview MODEL=WallHook STYLE=clean SCENE=studio_clean \
+              ANGLES=three_quarter SAMPLES=8 RESOLUTION=480
+
+      - name: Upload preview renders
+        uses: actions/upload-artifact@v4
+        with:
+          name: preview-renders
+          path: renders/out/
+          if-no-files-found: error
+
+  blockout:
+    name: Blockout smoke test
+    needs: detect
+    if: needs.detect.outputs.blockout == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build render container
+        run: docker build -f docker/Dockerfile -t 3d-printing-models-render:ci .
+
+      - name: Build a blockout from a brief
+        run: |
+          docker run --rm -v "$PWD":/workspace -w /workspace 3d-printing-models-render:ci \
+            task blockout BRIEF=renders/scenes/briefs/studio_hero.yaml \
+              EXTRA_ARGS="--density Simple --resolution 320x240 --samples 1"
+
+      - name: Upload blockout output
+        uses: actions/upload-artifact@v4
+        with:
+          name: blockout-smoke
+          path: renders/out/blockout/
+          if-no-files-found: warn
+
+  clip:
+    name: Clip / ffmpeg smoke test
+    needs: detect
+    if: needs.detect.outputs.clip == 'true' && needs.detect.outputs.ffmpeg == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build render container
+        run: docker build -f docker/Dockerfile -t 3d-printing-models-render:ci .
+
+      - name: Check ffmpeg/ffprobe in container
+        run: |
+          docker run --rm 3d-printing-models-render:ci bash -lc 'ffmpeg -version | head -1 && ffprobe -version | head -1'
+
+      - name: Render a tiny clip smoke
+        run: |
+          if [ -f renders/scripts/render_clip.py ]; then
+            docker run --rm -v "$PWD":/workspace -w /workspace 3d-printing-models-render:ci \
+              task render:clip MODEL=WallHook SCENE=studio_clean FRAMES=2 FPS=24 \
+                TIER=preview RESOLUTION=160 SAMPLES=1
+          else
+            docker run --rm -v "$PWD":/workspace -w /workspace 3d-printing-models-render:ci \
+              task render:360 MODEL=WallHook SCENE=studio_clean MODE=pano FRAMES=2 \
+                TIER=preview RESOLUTION=160 SAMPLES=1
+          fi
+
+      - name: Verify encoded video with ffprobe
+        run: |
+          shopt -s globstar nullglob
+          videos=(renders/out/**/*.mp4)
+          if [ ${#videos[@]} -eq 0 ]; then
+            echo "No MP4 produced; checking for frame output instead."
+            find renders/out -name '*.png' | head -5
+            test -n "$(find renders/out -name '*.png' -print -quit)"
+            exit 0
+          fi
+          docker run --rm -v "$PWD":/workspace -w /workspace 3d-printing-models-render:ci \
+            bash -lc 'ffprobe -v error -show_entries stream=codec_name,width,height -of default=nw=1 "${@:1}"' \
+            _ "${videos[@]}"
+
+      - name: Upload clip output
+        uses: actions/upload-artifact@v4
+        with:
+          name: clip-smoke
+          path: renders/out/
+          if-no-files-found: warn
+
+  gallery:
+    name: Final gallery render
+    needs: detect
+    if: needs.detect.outputs.available == 'true' && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build render container
+        run: docker build -f docker/Dockerfile -t 3d-printing-models-render:ci .
+
+      - name: Render curated gallery
+        run: |
+          docker run --rm -v "$PWD":/workspace -w /workspace 3d-printing-models-render:ci \
+            bash -lc 'task render:gallery MODEL="${{ inputs.model }}" STYLE="${{ inputs.style }}" && task gallery'
+
+      - name: Upload gallery renders
+        uses: actions/upload-artifact@v4
+        with:
+          name: gallery-renders
+          path: renders/gallery/
+          if-no-files-found: warn

@@ -1,0 +1,43 @@
+# Render working output (scratch, intermediate, final renders)
+renders/out/
+renders/build/
+renders/**/*.blend
+renders/**/*.blend1
+renders/**/*.blend2
+renders/**/*.exr
+!renders/gallery/
+!renders/gallery/**
+!renders/assets/
+!renders/assets/**
+
+# Generated images are ignored anywhere under renders/ except the curated gallery.
+renders/**/*.png
+renders/**/*.jpg
+renders/**/*.jpeg
+renders/**/*.webp
+!renders/gallery/
+!renders/gallery/**
+!renders/assets/
+!renders/assets/**
+
+# Python / tooling caches
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.prek/
+
+# Local environment and logs
+.env
+*.log
+node_modules/
+
+# Editors / OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
