@@ -1,0 +1,252 @@
+version: '3'
+
+# Tooling + render pipeline task runner.
+# Override any variable from the CLI, e.g. `task render:preview MODEL=WallHook STYLE=lifelike`.
+vars:
+  BLENDER: blender
+  RENDER_SCRIPT: renders/scripts/render_model.py
+  RENDER_CONFIG: renders/config.yaml
+  RENDER_OUTPUT: renders/out
+  GALLERY_DIR: renders/gallery
+  IMAGE: 3d-printing-models-render:local
+  # Optional render overrides (empty means use task defaults below).
+  MODEL: ''
+  STYLE: ''
+  SCENE: ''
+  ANGLES: ''
+  SAMPLES: ''
+  RESOLUTION: ''
+  EXTRA_ARGS: ''
+
+tasks:
+  default:
+    desc: Show available tasks
+    cmds:
+      - task --list
+
+  setup:
+    desc: Sync the uv-managed Python environment and install prek git hooks
+    cmds:
+      - uv sync
+      - uv run prek install --prepare-hooks
+      - echo "prek hooks installed (commit stage)."
+      - |
+        echo "For the opt-in pre-push preview run: task setup:pre-push"
+
+  setup:pre-push:
+    desc: Install the opt-in pre-push preview hook (set PRE_PUSH_RENDER=1 when pushing)
+    cmds:
+      - uv sync
+      - uv run prek install --hook-type pre-push
+      - |
+        echo "pre-push hook installed. It only renders when PRE_PUSH_RENDER=1 is set."
+
+  devcontainer:
+    desc: Build and start the dev container, then install hooks inside it
+    cmds:
+      - docker compose up -d --build dev
+      - docker compose exec dev task setup
+
+  lint:
+    desc: Run prek hooks (trailing whitespace, YAML/JSON, ruff, validators) on all files
+    cmds:
+      - uv sync
+      - uv run prek run --all-files --show-diff-on-failure
+
+  validate:
+    desc: Validate STL models, render config, scene registry and YAML/JSON files
+    cmds:
+      - uv run python scripts/tooling/validate_repo.py
+
+  test:
+    desc: Run the tooling test suite
+    cmds:
+      - uv run pytest
+
+  scaffold-config:
+    desc: Create a minimal renders/config.yaml if the render pipeline has not added one yet
+    cmds:
+      - |
+        set -eu
+        if [ -f "{{.RENDER_CONFIG}}" ]; then
+          echo "{{.RENDER_CONFIG}} already exists; leaving it untouched."
+          exit 0
+        fi
+        mkdir -p "$(dirname "{{.RENDER_CONFIG}}")"
+        uv run python scripts/tooling/scaffold_config.py --out "{{.RENDER_CONFIG}}"
+
+  scenes:list:
+    desc: List available styles, scenes and models
+    cmds:
+      - uv run python scripts/tooling/list_scenes.py
+
+  render:preview:
+    desc: Render a fast preview (MODEL/STYLE/SCENE/ANGLES/SAMPLES/RESOLUTION overridable)
+    cmds:
+      - |
+        set -eu
+        SCRIPT="{{.RENDER_SCRIPT}}"
+        if [ ! -f "$SCRIPT" ]; then
+          echo "Render pipeline not found at $SCRIPT. It is provided by the render pipeline branch." >&2
+          exit 1
+        fi
+        MODEL="{{.MODEL}}"
+        STYLE="{{if .STYLE}}{{.STYLE}}{{else}}clean{{end}}"
+        SCENE="{{if .SCENE}}{{.SCENE}}{{else}}studio_clean{{end}}"
+        ANGLES="{{if .ANGLES}}{{.ANGLES}}{{else}}hero{{end}}"
+        SAMPLES="{{if .SAMPLES}}{{.SAMPLES}}{{else}}16{{end}}"
+        RESOLUTION="{{if .RESOLUTION}}{{.RESOLUTION}}{{else}}800{{end}}"
+        OUT="{{.RENDER_OUTPUT}}"
+        set -- --style "$STYLE" --scene "$SCENE" --angles "$ANGLES" --tier preview --samples "$SAMPLES" --resolution "$RESOLUTION" --out "$OUT"
+        if [ -n "$MODEL" ]; then set -- --model "$MODEL" "$@"; fi
+        if [ -n "{{.EXTRA_ARGS}}" ]; then set -- "$@" {{.EXTRA_ARGS}}; fi
+        if command -v "{{.BLENDER}}" >/dev/null 2>&1; then
+          "{{.BLENDER}}" --background --factory-startup --python "$SCRIPT" -- "$@"
+        else
+          echo "Blender ({{.BLENDER}}) not found locally; running in container..." >&2
+          docker compose run --rm render blender --background --factory-startup --python "$SCRIPT" -- "$@"
+        fi
+
+  render:final:
+    desc: Render high-quality frames (MODEL/STYLE/SCENE/ANGLES/SAMPLES/RESOLUTION overridable)
+    cmds:
+      - |
+        set -eu
+        SCRIPT="{{.RENDER_SCRIPT}}"
+        if [ ! -f "$SCRIPT" ]; then
+          echo "Render pipeline not found at $SCRIPT. It is provided by the render pipeline branch." >&2
+          exit 1
+        fi
+        MODEL="{{.MODEL}}"
+        STYLE="{{if .STYLE}}{{.STYLE}}{{else}}all{{end}}"
+        SCENE="{{if .SCENE}}{{.SCENE}}{{else}}all{{end}}"
+        ANGLES="{{if .ANGLES}}{{.ANGLES}}{{else}}all{{end}}"
+        SAMPLES="{{if .SAMPLES}}{{.SAMPLES}}{{else}}96{{end}}"
+        RESOLUTION="{{if .RESOLUTION}}{{.RESOLUTION}}{{else}}1600{{end}}"
+        OUT="{{.RENDER_OUTPUT}}"
+        set -- --style "$STYLE" --scene "$SCENE" --angles "$ANGLES" --tier final --samples "$SAMPLES" --resolution "$RESOLUTION" --out "$OUT"
+        if [ -n "$MODEL" ]; then set -- --model "$MODEL" "$@"; fi
+        if [ -n "{{.EXTRA_ARGS}}" ]; then set -- "$@" {{.EXTRA_ARGS}}; fi
+        if command -v "{{.BLENDER}}" >/dev/null 2>&1; then
+          "{{.BLENDER}}" --background --factory-startup --python "$SCRIPT" -- "$@"
+        else
+          echo "Blender ({{.BLENDER}}) not found locally; running in container..." >&2
+          docker compose run --rm render blender --background --factory-startup --python "$SCRIPT" -- "$@"
+        fi
+
+  render:all:
+    desc: Render every model with all styles, scenes and angles (final tier)
+    cmds:
+      - |
+        set -eu
+        SCRIPT="{{.RENDER_SCRIPT}}"
+        if [ ! -f "$SCRIPT" ]; then
+          echo "Render pipeline not found at $SCRIPT. It is provided by the render pipeline branch." >&2
+          exit 1
+        fi
+        STYLE="{{if .STYLE}}{{.STYLE}}{{else}}all{{end}}"
+        SCENE="{{if .SCENE}}{{.SCENE}}{{else}}all{{end}}"
+        ANGLES="{{if .ANGLES}}{{.ANGLES}}{{else}}all{{end}}"
+        SAMPLES="{{if .SAMPLES}}{{.SAMPLES}}{{else}}96{{end}}"
+        RESOLUTION="{{if .RESOLUTION}}{{.RESOLUTION}}{{else}}1600{{end}}"
+        OUT="{{.RENDER_OUTPUT}}"
+        if [ -n "{{.MODEL}}" ]; then
+          MODELS="{{.MODEL}}"
+        else
+          MODELS=$(uv run python scripts/tooling/changed_models.py --all)
+        fi
+        if [ -z "$MODELS" ]; then
+          echo "No models with STL files found." >&2
+          exit 1
+        fi
+        for MODEL in $MODELS; do
+          echo "==> Rendering $MODEL"
+          set -- --model "$MODEL" --style "$STYLE" --scene "$SCENE" --angles "$ANGLES" --tier final --samples "$SAMPLES" --resolution "$RESOLUTION" --out "$OUT"
+          if [ -n "{{.EXTRA_ARGS}}" ]; then set -- "$@" {{.EXTRA_ARGS}}; fi
+          if command -v "{{.BLENDER}}" >/dev/null 2>&1; then
+            "{{.BLENDER}}" --background --factory-startup --python "$SCRIPT" -- "$@"
+          else
+            echo "Blender ({{.BLENDER}}) not found locally; running in container..." >&2
+            docker compose run --rm render blender --background --factory-startup --python "$SCRIPT" -- "$@"
+          fi
+        done
+
+  render:gallery:
+    desc: Render the curated marketing gallery set (final tier) for MODEL or every model
+    cmds:
+      - |
+        set -eu
+        SCRIPT="{{.RENDER_SCRIPT}}"
+        if [ ! -f "$SCRIPT" ]; then
+          echo "Render pipeline not found at $SCRIPT. It is provided by the render pipeline branch." >&2
+          exit 1
+        fi
+        ANGLES="{{if .ANGLES}}{{.ANGLES}}{{else}}all{{end}}"
+        SAMPLES="{{if .SAMPLES}}{{.SAMPLES}}{{else}}96{{end}}"
+        RESOLUTION="{{if .RESOLUTION}}{{.RESOLUTION}}{{else}}1600{{end}}"
+        OUT="{{.RENDER_OUTPUT}}"
+        BUCKETS="clean:studio_clean clean:floating lifelike:homelab_pc lifelike:lifelike_bench printer:build_plate"
+        if [ -n "{{.MODEL}}" ]; then
+          MODELS="{{.MODEL}}"
+        else
+          MODELS=$(uv run python scripts/tooling/changed_models.py --all)
+        fi
+        if [ -z "$MODELS" ]; then
+          echo "No models with STL files found." >&2
+          exit 1
+        fi
+        for MODEL in $MODELS; do
+          for PAIR in $BUCKETS; do
+            STYLE="${PAIR%%:*}"
+            SCENE="${PAIR#*:}"
+            echo "==> Rendering $MODEL ($STYLE / $SCENE)"
+            set -- --model "$MODEL" --style "$STYLE" --scene "$SCENE" --angles "$ANGLES" --tier final --samples "$SAMPLES" --resolution "$RESOLUTION" --out "$OUT"
+            if [ -n "{{.EXTRA_ARGS}}" ]; then set -- "$@" {{.EXTRA_ARGS}}; fi
+            if command -v "{{.BLENDER}}" >/dev/null 2>&1; then
+              "{{.BLENDER}}" --background --factory-startup --python "$SCRIPT" -- "$@"
+            else
+              echo "Blender ({{.BLENDER}}) not found locally; running in container..." >&2
+              docker compose run --rm render blender --background --factory-startup --python "$SCRIPT" -- "$@"
+            fi
+          done
+        done
+
+  gallery:
+    desc: Curate renders/out into the committed renders/gallery and regenerate its README
+    cmds:
+      - |
+        set -eu
+        uv run python scripts/tooling/build_gallery.py --renders-dir "{{.RENDER_OUTPUT}}" --gallery-dir "{{.GALLERY_DIR}}"
+
+  clean:
+    desc: Remove render working output and caches (never touches renders/gallery)
+    cmds:
+      - |
+        set -eu
+        rm -rf "{{.RENDER_OUTPUT}}" renders/build .pytest_cache .ruff_cache
+        find renders -path "{{.GALLERY_DIR}}" -prune -o \( -name '*.blend' -o -name '*.blend1' -o -name '*.blend2' \) -type f -delete
+        echo "Cleaned working render output and caches (renders/gallery preserved)."
+
+  docker:build:
+    desc: Build the reproducible render/dev container image
+    cmds:
+      - docker build -f docker/Dockerfile -t "{{.IMAGE}}" .
+
+  docker:render:
+    desc: Run a preview render inside the container (MODEL/STYLE/SCENE/ANGLES/SAMPLES/RESOLUTION overridable)
+    cmds:
+      - |
+        set -eu
+        MODEL="{{.MODEL}}"
+        STYLE="{{if .STYLE}}{{.STYLE}}{{else}}clean{{end}}"
+        SCENE="{{if .SCENE}}{{.SCENE}}{{else}}studio_clean{{end}}"
+        ANGLES="{{if .ANGLES}}{{.ANGLES}}{{else}}hero{{end}}"
+        SAMPLES="{{if .SAMPLES}}{{.SAMPLES}}{{else}}16{{end}}"
+        RESOLUTION="{{if .RESOLUTION}}{{.RESOLUTION}}{{else}}800{{end}}"
+        set -- task render:preview MODEL="$MODEL" STYLE="$STYLE" SCENE="$SCENE" ANGLES="$ANGLES" SAMPLES="$SAMPLES" RESOLUTION="$RESOLUTION"
+        docker compose run --rm render "$@"
+
+  container:shell:
+    desc: Open an interactive shell in the render/dev container
+    cmds:
+      - docker compose run --rm dev bash

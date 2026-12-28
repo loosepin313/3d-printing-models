@@ -1,0 +1,85 @@
+name: Render gallery
+
+# Builds product renders on commits: a fast preview smoke test for every push
+# and pull request, plus a full final-tier gallery on manual dispatch or tags.
+on:
+  push:
+    branches: [main, "mattwilmott-*", "feat/*"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: Model folder to render (empty = all models)
+        required: false
+        default: ""
+      style:
+        description: Style override (empty = curated set)
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  detect:
+    name: Detect render pipeline
+    runs-on: ubuntu-latest
+    outputs:
+      available: ${{ steps.detect.outputs.available }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: detect
+        run: |
+          if [ -f renders/scripts/render_model.py ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  preview:
+    name: Preview render smoke test
+    needs: detect
+    if: needs.detect.outputs.available == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build render container
+        run: docker build -f docker/Dockerfile -t 3d-printing-models-render:ci .
+
+      - name: Render a preview frame
+        run: |
+          docker run --rm -v "$PWD":/workspace -w /workspace 3d-printing-models-render:ci \
+            task render:preview MODEL=WallHook STYLE=clean SCENE=studio_clean \
+              ANGLES=hero SAMPLES=8 RESOLUTION=480
+
+      - name: Upload preview renders
+        uses: actions/upload-artifact@v4
+        with:
+          name: preview-renders
+          path: renders/out/
+          if-no-files-found: error
+
+  gallery:
+    name: Final gallery render
+    needs: detect
+    if: needs.detect.outputs.available == 'true' && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build render container
+        run: docker build -f docker/Dockerfile -t 3d-printing-models-render:ci .
+
+      - name: Render curated gallery
+        run: |
+          docker run --rm -v "$PWD":/workspace -w /workspace 3d-printing-models-render:ci \
+            bash -lc 'task render:gallery MODEL="${{ inputs.model }}" STYLE="${{ inputs.style }}" && task gallery'
+
+      - name: Upload gallery renders
+        uses: actions/upload-artifact@v4
+        with:
+          name: gallery-renders
+          path: renders/gallery/
+          if-no-files-found: warn
