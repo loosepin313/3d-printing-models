@@ -110,7 +110,7 @@ def _model_entries(models: Any) -> list[tuple[str | None, dict[str, Any] | str]]
             if isinstance(item, str):
                 entries.append((None, item))
             elif isinstance(item, dict):
-                name = item.get("name") or item.get("id")
+                name = item.get("id") or item.get("folder") or item.get("name")
                 entries.append((str(name) if name else None, item))
     return entries
 
@@ -143,8 +143,18 @@ def validate_render_config(root: Path) -> list[str]:
             paths = []
             for key in ("path", "stl", "stls", "files", "model"):
                 paths.extend(_as_paths(raw.get(key)))
-            if not paths and name and (root / name).is_dir():
-                paths = [name]
+            if not paths:
+                folder = raw.get("folder")
+                if isinstance(folder, str) and folder.strip():
+                    parts = raw.get("parts")
+                    part_paths = []
+                    if isinstance(parts, list):
+                        for part in parts:
+                            if isinstance(part, dict):
+                                part_paths.extend(_as_paths(part.get("file") or part.get("path")))
+                    paths = [str(Path(folder) / part) for part in part_paths] or [folder]
+                elif name and (root / name).is_dir():
+                    paths = [name]
         else:
             errors.append(f"{rel}: model {label!r} has unsupported definition")
             continue

@@ -10,7 +10,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-ALLOWED_PREFIXES = ("renders/gallery/",)
+ALLOWED_PREFIXES = ("renders/gallery/", "renders/assets/")
 BLOCKED_PREFIXES = ("renders/out/", "renders/build/")
 BLOCKED_SUFFIXES = (".blend", ".blend1", ".blend2", ".exr")
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp")

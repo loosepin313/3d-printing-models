@@ -9,6 +9,9 @@ venv
 .ruff_cache
 .mypy_cache
 .prek
+.env
+.env.*
+!.env.example
 renders/out
 renders/build
 renders/gallery

@@ -2,6 +2,8 @@ version: '3'
 
 # Tooling + render pipeline task runner.
 # Override any variable from the CLI, e.g. `task render:preview MODEL=WallHook STYLE=lifelike`.
+# Blender stages run through scripts/tooling/run_stage.py, which picks Blender (host or
+# compose container fallback) for `import bpy` scripts and plain Python otherwise.
 vars:
   BLENDER: blender
   RENDER_SCRIPT: renders/scripts/render_model.py
@@ -9,14 +11,38 @@ vars:
   RENDER_OUTPUT: renders/out
   GALLERY_DIR: renders/gallery
   IMAGE: 3d-printing-models-render:local
-  # Optional render overrides (empty means use task defaults below).
+  # Generic stage launcher: Blender -P, plain Python, or container fallback.
+  RUN_STAGE: uv run python scripts/tooling/run_stage.py --blender "{{.BLENDER}}"
+  # Optional overrides (empty means documented defaults / pipeline defaults).
   MODEL: ''
   STYLE: ''
   SCENE: ''
+  ANGLE: ''
+  PART: ''
   ANGLES: ''
+  TIER: ''
   SAMPLES: ''
   RESOLUTION: ''
+  OUT: ''
   EXTRA_ARGS: ''
+  # Scene / asset stages.
+  BRIEF: ''
+  DESCRIPTION: ''
+  DENSITY: ''
+  LLM_MODEL: ''
+  # 360 / clip stages.
+  FRAMES: ''
+  FPS: ''
+  MOTION: ''
+  MODE: ''
+  FORMAT: ''
+  # Film stages.
+  PROJECT: demo
+  SHOT: ''
+  SHOTS: ''
+  FILM: ''
+  # Container helper: task target run inside the container.
+  TASK: ''
 
 tasks:
   default:
@@ -54,14 +80,28 @@ tasks:
       - uv run prek run --all-files --show-diff-on-failure
 
   validate:
-    desc: Validate STL models, render config, scene registry and YAML/JSON files
+    desc: Validate STL models, render config, scene registry, assets and YAML/JSON files
     cmds:
-      - uv run python scripts/tooling/validate_repo.py
+      - |
+        set -eu
+        uv run python scripts/tooling/validate_repo.py
+        if [ -f renders/scripts/validate_assets.py ]; then
+          uv run python renders/scripts/validate_assets.py
+        else
+          echo "renders/scripts/validate_assets.py not present yet; skipping asset validation."
+        fi
 
   test:
-    desc: Run the tooling test suite
+    desc: Run the tooling test suite (and render pipeline pure-Python tests when present)
     cmds:
-      - uv run pytest
+      - |
+        set -eu
+        uv run pytest
+        if [ -n "$(find renders/tests -maxdepth 1 -name 'test_*.py' -print -quit 2>/dev/null)" ]; then
+          uv run pytest renders/tests
+        else
+          echo "No render pipeline tests found yet; skipping."
+        fi
 
   scaffold-config:
     desc: Create a minimal renders/config.yaml if the render pipeline has not added one yet
@@ -93,19 +133,14 @@ tasks:
         MODEL="{{.MODEL}}"
         STYLE="{{if .STYLE}}{{.STYLE}}{{else}}clean{{end}}"
         SCENE="{{if .SCENE}}{{.SCENE}}{{else}}studio_clean{{end}}"
-        ANGLES="{{if .ANGLES}}{{.ANGLES}}{{else}}hero{{end}}"
+        ANGLES="{{if .ANGLES}}{{.ANGLES}}{{else}}three_quarter{{end}}"
         SAMPLES="{{if .SAMPLES}}{{.SAMPLES}}{{else}}16{{end}}"
         RESOLUTION="{{if .RESOLUTION}}{{.RESOLUTION}}{{else}}800{{end}}"
-        OUT="{{.RENDER_OUTPUT}}"
-        set -- --style "$STYLE" --scene "$SCENE" --angles "$ANGLES" --tier preview --samples "$SAMPLES" --resolution "$RESOLUTION" --out "$OUT"
-        if [ -n "$MODEL" ]; then set -- --model "$MODEL" "$@"; fi
+        OUT="{{if .OUT}}{{.OUT}}{{else}}{{.RENDER_OUTPUT}}{{end}}"
+        set -- {{.RUN_STAGE}} --script "$SCRIPT" -- --style "$STYLE" --scene "$SCENE" --angles "$ANGLES" --tier preview --samples "$SAMPLES" --resolution "$RESOLUTION" --out "$OUT"
+        if [ -n "$MODEL" ]; then set -- "$@" --model "$MODEL"; fi
         if [ -n "{{.EXTRA_ARGS}}" ]; then set -- "$@" {{.EXTRA_ARGS}}; fi
-        if command -v "{{.BLENDER}}" >/dev/null 2>&1; then
-          "{{.BLENDER}}" --background --factory-startup --python "$SCRIPT" -- "$@"
-        else
-          echo "Blender ({{.BLENDER}}) not found locally; running in container..." >&2
-          docker compose run --rm render blender --background --factory-startup --python "$SCRIPT" -- "$@"
-        fi
+        "$@"
 
   render:final:
     desc: Render high-quality frames (MODEL/STYLE/SCENE/ANGLES/SAMPLES/RESOLUTION overridable)
@@ -123,16 +158,11 @@ tasks:
         ANGLES="{{if .ANGLES}}{{.ANGLES}}{{else}}all{{end}}"
         SAMPLES="{{if .SAMPLES}}{{.SAMPLES}}{{else}}96{{end}}"
         RESOLUTION="{{if .RESOLUTION}}{{.RESOLUTION}}{{else}}1600{{end}}"
-        OUT="{{.RENDER_OUTPUT}}"
-        set -- --style "$STYLE" --scene "$SCENE" --angles "$ANGLES" --tier final --samples "$SAMPLES" --resolution "$RESOLUTION" --out "$OUT"
-        if [ -n "$MODEL" ]; then set -- --model "$MODEL" "$@"; fi
+        OUT="{{if .OUT}}{{.OUT}}{{else}}{{.RENDER_OUTPUT}}{{end}}"
+        set -- {{.RUN_STAGE}} --script "$SCRIPT" -- --style "$STYLE" --scene "$SCENE" --angles "$ANGLES" --tier final --samples "$SAMPLES" --resolution "$RESOLUTION" --out "$OUT"
+        if [ -n "$MODEL" ]; then set -- "$@" --model "$MODEL"; fi
         if [ -n "{{.EXTRA_ARGS}}" ]; then set -- "$@" {{.EXTRA_ARGS}}; fi
-        if command -v "{{.BLENDER}}" >/dev/null 2>&1; then
-          "{{.BLENDER}}" --background --factory-startup --python "$SCRIPT" -- "$@"
-        else
-          echo "Blender ({{.BLENDER}}) not found locally; running in container..." >&2
-          docker compose run --rm render blender --background --factory-startup --python "$SCRIPT" -- "$@"
-        fi
+        "$@"
 
   render:all:
     desc: Render every model with all styles, scenes and angles (final tier)
@@ -149,7 +179,7 @@ tasks:
         ANGLES="{{if .ANGLES}}{{.ANGLES}}{{else}}all{{end}}"
         SAMPLES="{{if .SAMPLES}}{{.SAMPLES}}{{else}}96{{end}}"
         RESOLUTION="{{if .RESOLUTION}}{{.RESOLUTION}}{{else}}1600{{end}}"
-        OUT="{{.RENDER_OUTPUT}}"
+        OUT="{{if .OUT}}{{.OUT}}{{else}}{{.RENDER_OUTPUT}}{{end}}"
         if [ -n "{{.MODEL}}" ]; then
           MODELS="{{.MODEL}}"
         else
@@ -161,14 +191,9 @@ tasks:
         fi
         for MODEL in $MODELS; do
           echo "==> Rendering $MODEL"
-          set -- --model "$MODEL" --style "$STYLE" --scene "$SCENE" --angles "$ANGLES" --tier final --samples "$SAMPLES" --resolution "$RESOLUTION" --out "$OUT"
+          set -- {{.RUN_STAGE}} --script "$SCRIPT" -- --model "$MODEL" --style "$STYLE" --scene "$SCENE" --angles "$ANGLES" --tier final --samples "$SAMPLES" --resolution "$RESOLUTION" --out "$OUT"
           if [ -n "{{.EXTRA_ARGS}}" ]; then set -- "$@" {{.EXTRA_ARGS}}; fi
-          if command -v "{{.BLENDER}}" >/dev/null 2>&1; then
-            "{{.BLENDER}}" --background --factory-startup --python "$SCRIPT" -- "$@"
-          else
-            echo "Blender ({{.BLENDER}}) not found locally; running in container..." >&2
-            docker compose run --rm render blender --background --factory-startup --python "$SCRIPT" -- "$@"
-          fi
+          "$@"
         done
 
   render:gallery:
@@ -181,34 +206,22 @@ tasks:
           echo "Render pipeline not found at $SCRIPT. It is provided by the render pipeline branch." >&2
           exit 1
         fi
-        ANGLES="{{if .ANGLES}}{{.ANGLES}}{{else}}all{{end}}"
         SAMPLES="{{if .SAMPLES}}{{.SAMPLES}}{{else}}96{{end}}"
         RESOLUTION="{{if .RESOLUTION}}{{.RESOLUTION}}{{else}}1600{{end}}"
-        OUT="{{.RENDER_OUTPUT}}"
-        BUCKETS="clean:studio_clean clean:floating lifelike:homelab_pc lifelike:lifelike_bench printer:build_plate"
-        if [ -n "{{.MODEL}}" ]; then
-          MODELS="{{.MODEL}}"
-        else
-          MODELS=$(uv run python scripts/tooling/changed_models.py --all)
-        fi
-        if [ -z "$MODELS" ]; then
-          echo "No models with STL files found." >&2
+        OUT="{{if .OUT}}{{.OUT}}{{else}}{{.RENDER_OUTPUT}}{{end}}"
+        JOBS=$(uv run python scripts/tooling/curated_jobs.py --config "{{.RENDER_CONFIG}}" --model "{{.MODEL}}")
+        if [ -z "$JOBS" ]; then
+          echo "No curated jobs found in {{.RENDER_CONFIG}}." >&2
           exit 1
         fi
-        for MODEL in $MODELS; do
-          for PAIR in $BUCKETS; do
-            STYLE="${PAIR%%:*}"
-            SCENE="${PAIR#*:}"
-            echo "==> Rendering $MODEL ($STYLE / $SCENE)"
-            set -- --model "$MODEL" --style "$STYLE" --scene "$SCENE" --angles "$ANGLES" --tier final --samples "$SAMPLES" --resolution "$RESOLUTION" --out "$OUT"
-            if [ -n "{{.EXTRA_ARGS}}" ]; then set -- "$@" {{.EXTRA_ARGS}}; fi
-            if command -v "{{.BLENDER}}" >/dev/null 2>&1; then
-              "{{.BLENDER}}" --background --factory-startup --python "$SCRIPT" -- "$@"
-            else
-              echo "Blender ({{.BLENDER}}) not found locally; running in container..." >&2
-              docker compose run --rm render blender --background --factory-startup --python "$SCRIPT" -- "$@"
-            fi
-          done
+        printf '%s\n' "$JOBS" | while IFS='	' read -r MODEL SCENE ANGLE PART; do
+          [ -n "$MODEL" ] || continue
+          echo "==> Rendering $MODEL ($SCENE / $ANGLE${PART:+ / $PART})"
+          set -- {{.RUN_STAGE}} --script "$SCRIPT" -- --model "$MODEL" --scene "$SCENE" --angles "$ANGLE" --tier final --samples "$SAMPLES" --resolution "$RESOLUTION" --out "$OUT"
+          if [ -n "$PART" ]; then set -- "$@" --part "$PART"; fi
+          if [ -n "{{.STYLE}}" ]; then set -- "$@" --style "{{.STYLE}}"; fi
+          if [ -n "{{.EXTRA_ARGS}}" ]; then set -- "$@" {{.EXTRA_ARGS}}; fi
+          "$@"
         done
 
   gallery:
@@ -216,7 +229,291 @@ tasks:
     cmds:
       - |
         set -eu
-        uv run python scripts/tooling/build_gallery.py --renders-dir "{{.RENDER_OUTPUT}}" --gallery-dir "{{.GALLERY_DIR}}"
+        if [ -f renders/scripts/gallery.py ]; then
+          set -- {{.RUN_STAGE}} --script renders/scripts/gallery.py -- --from "{{.RENDER_OUTPUT}}" --to "{{.GALLERY_DIR}}"
+          if [ "{{.CURATED}}" = "true" ]; then set -- "$@" --curated; fi
+          if [ -n "{{.MODEL}}" ]; then set -- "$@" --model "{{.MODEL}}"; fi
+          if [ -n "{{.STYLE}}" ]; then set -- "$@" --style "{{.STYLE}}"; fi
+          if [ -n "{{.SCENE}}" ]; then set -- "$@" --scene "{{.SCENE}}"; fi
+          if [ -n "{{.EXTRA_ARGS}}" ]; then set -- "$@" {{.EXTRA_ARGS}}; fi
+          "$@"
+        else
+          uv run python scripts/tooling/build_gallery.py --renders-dir "{{.RENDER_OUTPUT}}" --gallery-dir "{{.GALLERY_DIR}}"
+        fi
+        uv run python scripts/tooling/build_gallery.py --renders-dir "{{.GALLERY_DIR}}" --gallery-dir "{{.GALLERY_DIR}}" --index-only
+
+  blockout:
+    desc: Build a graybox blockout from a brief or description (BRIEF/DESCRIPTION/DENSITY/LLM_MODEL)
+    cmds:
+      - |
+        set -eu
+        SCRIPT="renders/scripts/blockout.py"
+        if [ ! -f "$SCRIPT" ]; then
+          echo "Blockout stage not found at $SCRIPT. It is provided by the render pipeline branch." >&2
+          exit 1
+        fi
+        if [ -z "{{.BRIEF}}" ] && [ -z "{{.DESCRIPTION}}" ]; then
+          echo "Set BRIEF=<renders/scenes/briefs/...yaml> or DESCRIPTION=\"<text>\"." >&2
+          exit 1
+        fi
+        set -- {{.RUN_STAGE}} --script "$SCRIPT" --
+        if [ -n "{{.BRIEF}}" ]; then set -- "$@" --brief "{{.BRIEF}}"; else set -- "$@" --description "{{.DESCRIPTION}}"; fi
+        if [ -n "{{.DENSITY}}" ]; then set -- "$@" --density "{{.DENSITY}}"; fi
+        if [ -n "{{.LLM_MODEL}}" ]; then set -- "$@" --llm-model "{{.LLM_MODEL}}"; fi
+        if [ -n "{{.TIER}}" ]; then set -- "$@" --tier "{{.TIER}}"; fi
+        if [ -n "{{.OUT}}" ]; then set -- "$@" --out "{{.OUT}}"; fi
+        if [ -n "{{.RESOLUTION}}" ]; then set -- "$@" --resolution "{{.RESOLUTION}}"; fi
+        if [ -n "{{.SAMPLES}}" ]; then set -- "$@" --samples "{{.SAMPLES}}"; fi
+        if [ -n "{{.EXTRA_ARGS}}" ]; then set -- "$@" {{.EXTRA_ARGS}}; fi
+        "$@"
+
+  scene:generate:
+    desc: Generate a scene spec from a brief or description (BRIEF/DESCRIPTION/LLM_MODEL)
+    cmds:
+      - |
+        set -eu
+        SCRIPT="renders/scripts/generate_scene.py"
+        if [ ! -f "$SCRIPT" ]; then
+          echo "Scene generation stage not found at $SCRIPT. It is provided by the render pipeline branch." >&2
+          exit 1
+        fi
+        if [ -z "{{.BRIEF}}" ] && [ -z "{{.DESCRIPTION}}" ]; then
+          echo "Set BRIEF=<file> or DESCRIPTION=\"<text>\"." >&2
+          exit 1
+        fi
+        set -- {{.RUN_STAGE}} --script "$SCRIPT" --
+        if [ -n "{{.BRIEF}}" ]; then set -- "$@" --brief "{{.BRIEF}}"; else set -- "$@" --description "{{.DESCRIPTION}}"; fi
+        if [ -n "{{.DENSITY}}" ]; then set -- "$@" --density "{{.DENSITY}}"; fi
+        if [ -n "{{.LLM_MODEL}}" ]; then set -- "$@" --llm-model "{{.LLM_MODEL}}"; fi
+        if [ -n "{{.OUT}}" ]; then set -- "$@" --out "{{.OUT}}"; fi
+        if [ -n "{{.EXTRA_ARGS}}" ]; then set -- "$@" {{.EXTRA_ARGS}}; fi
+        "$@"
+
+  scenes:recommend:
+    desc: Recommend scenes and placement per model (MODEL=id|all, LLM_MODEL optional)
+    cmds:
+      - |
+        set -eu
+        SCRIPT="renders/scripts/generate_scene.py"
+        if [ ! -f "$SCRIPT" ]; then
+          echo "Scene generation stage not found at $SCRIPT. It is provided by the render pipeline branch." >&2
+          exit 1
+        fi
+        set -- {{.RUN_STAGE}} --script "$SCRIPT" -- --recommend --model "{{if .MODEL}}{{.MODEL}}{{else}}all{{end}}"
+        if [ -n "{{.LLM_MODEL}}" ]; then set -- "$@" --llm-model "{{.LLM_MODEL}}"; fi
+        if [ -n "{{.OUT}}" ]; then set -- "$@" --out "{{.OUT}}"; fi
+        if [ -n "{{.EXTRA_ARGS}}" ]; then set -- "$@" {{.EXTRA_ARGS}}; fi
+        "$@"
+
+  assets:fetch-pbr:
+    desc: Fetch CC0 PBR textures and HDRIs (EXTRA_ARGS e.g. "--verify", "--dry-run", "--only NAME")
+    cmds:
+      - |
+        set -eu
+        SCRIPT="renders/scripts/fetch_pbr_assets.py"
+        if [ ! -f "$SCRIPT" ]; then
+          echo "Asset fetch stage not found at $SCRIPT. It is provided by the render pipeline branch." >&2
+          exit 1
+        fi
+        set -- {{.RUN_STAGE}} --script "$SCRIPT" --
+        if [ -n "{{.EXTRA_ARGS}}" ]; then set -- "$@" {{.EXTRA_ARGS}}; fi
+        "$@"
+
+  assets:validate:
+    desc: Validate models, scenes, assets, briefs and film YAMLs
+    cmds:
+      - |
+        set -eu
+        SCRIPT="renders/scripts/validate_assets.py"
+        if [ -f "$SCRIPT" ]; then
+          set -- {{.RUN_STAGE}} --script "$SCRIPT" --
+        else
+          set -- uv run python scripts/tooling/validate_repo.py
+        fi
+        if [ -n "{{.EXTRA_ARGS}}" ]; then set -- "$@" {{.EXTRA_ARGS}}; fi
+        "$@"
+
+  render:360:
+    desc: Render a 360 equirectangular panorama and/or orbit clip (MODEL required; MODE/FRAMES/FPS/FORMAT)
+    cmds:
+      - |
+        set -eu
+        SCRIPT="renders/scripts/render_360.py"
+        if [ ! -f "$SCRIPT" ]; then
+          echo "360 stage not found at $SCRIPT. It is provided by the render pipeline branch." >&2
+          exit 1
+        fi
+        if [ -z "{{.MODEL}}" ]; then
+          echo "Set MODEL=<id|folder|stem|all>." >&2
+          exit 1
+        fi
+        set -- {{.RUN_STAGE}} --script "$SCRIPT" -- --model "{{.MODEL}}"
+        if [ -n "{{.PART}}" ]; then set -- "$@" --part "{{.PART}}"; fi
+        if [ -n "{{.SCENE}}" ]; then set -- "$@" --scene "{{.SCENE}}"; fi
+        if [ -n "{{.ANGLE}}" ]; then set -- "$@" --angle "{{.ANGLE}}"; fi
+        if [ -n "{{.MODE}}" ]; then set -- "$@" --mode "{{.MODE}}"; fi
+        if [ -n "{{.FRAMES}}" ]; then set -- "$@" --frames "{{.FRAMES}}"; fi
+        if [ -n "{{.FPS}}" ]; then set -- "$@" --fps "{{.FPS}}"; fi
+        if [ -n "{{.FORMAT}}" ]; then set -- "$@" --format "{{.FORMAT}}"; fi
+        if [ -n "{{.TIER}}" ]; then set -- "$@" --tier "{{.TIER}}"; fi
+        if [ -n "{{.RESOLUTION}}" ]; then set -- "$@" --resolution "{{.RESOLUTION}}"; fi
+        if [ -n "{{.SAMPLES}}" ]; then set -- "$@" --samples "{{.SAMPLES}}"; fi
+        if [ -n "{{.OUT}}" ]; then set -- "$@" --out "{{.OUT}}"; fi
+        if [ -n "{{.EXTRA_ARGS}}" ]; then set -- "$@" {{.EXTRA_ARGS}}; fi
+        "$@"
+
+  render:clip:
+    desc: Render a short clip encoded to MP4 via ffmpeg (MODEL required; MOTION/FRAMES/FPS/TIER)
+    cmds:
+      - |
+        set -eu
+        SCRIPT="renders/scripts/render_clip.py"
+        if [ ! -f "$SCRIPT" ]; then
+          echo "Clip stage not found at $SCRIPT. It is provided by the render pipeline branch." >&2
+          exit 1
+        fi
+        if [ -z "{{.MODEL}}" ]; then
+          echo "Set MODEL=<id|folder|stem|all>." >&2
+          exit 1
+        fi
+        set -- {{.RUN_STAGE}} --script "$SCRIPT" -- --model "{{.MODEL}}"
+        if [ -n "{{.PART}}" ]; then set -- "$@" --part "{{.PART}}"; fi
+        if [ -n "{{.SCENE}}" ]; then set -- "$@" --scene "{{.SCENE}}"; fi
+        if [ -n "{{.ANGLE}}" ]; then set -- "$@" --angle "{{.ANGLE}}"; fi
+        if [ -n "{{.MOTION}}" ]; then set -- "$@" --motion "{{.MOTION}}"; fi
+        if [ -n "{{.FRAMES}}" ]; then set -- "$@" --frames "{{.FRAMES}}"; fi
+        if [ -n "{{.FPS}}" ]; then set -- "$@" --fps "{{.FPS}}"; fi
+        if [ -n "{{.TIER}}" ]; then set -- "$@" --tier "{{.TIER}}"; fi
+        if [ -n "{{.RESOLUTION}}" ]; then set -- "$@" --resolution "{{.RESOLUTION}}"; fi
+        if [ -n "{{.SAMPLES}}" ]; then set -- "$@" --samples "{{.SAMPLES}}"; fi
+        if [ -n "{{.OUT}}" ]; then set -- "$@" --out "{{.OUT}}"; fi
+        if [ -n "{{.EXTRA_ARGS}}" ]; then set -- "$@" {{.EXTRA_ARGS}}; fi
+        "$@"
+
+  film:
+    desc: Run any film stage subcommand (TASK=<subcommand> PROJECT=demo SHOT/SHOTS/FILM optional)
+    cmds:
+      - |
+        set -eu
+        SCRIPT="renders/scripts/film.py"
+        if [ ! -f "$SCRIPT" ]; then
+          echo "Film stage not found at $SCRIPT. It is provided by the render pipeline branch." >&2
+          exit 1
+        fi
+        if [ -z "{{.TASK}}" ]; then
+          echo "Set TASK=<subcommand>, e.g. TASK=prepare-shot." >&2
+          exit 1
+        fi
+        set -- {{.RUN_STAGE}} --script "$SCRIPT" -- "{{.TASK}}" --project "{{.PROJECT}}"
+        if [ -n "{{.SHOT}}" ]; then set -- "$@" --shot "{{.SHOT}}"; fi
+        if [ -n "{{.SHOTS}}" ]; then set -- "$@" --shots "{{.SHOTS}}"; fi
+        if [ -n "{{.FILM}}" ]; then set -- "$@" --film "{{.FILM}}"; fi
+        if [ -n "{{.OUT}}" ]; then set -- "$@" --out "{{.OUT}}"; fi
+        if [ -n "{{.EXTRA_ARGS}}" ]; then set -- "$@" {{.EXTRA_ARGS}}; fi
+        "$@"
+
+  film:shots:prepare:
+    desc: Prepare shot definitions for a film project (PROJECT/SHOT/SHOTS)
+    cmds:
+      - task: film
+        vars:
+          TASK: prepare-shot
+  film:shots:build:
+    desc: Build .blend scenes for film shots (PROJECT/SHOT/SHOTS)
+    cmds:
+      - task: film
+        vars:
+          TASK: build-shot
+  film:timeline:build:
+    desc: Assemble shot scenes into a VSE timeline (PROJECT)
+    cmds:
+      - task: film
+        vars:
+          TASK: build-timeline
+  film:capture:render:
+    desc: Render a still or silent clip capture for a shot (PROJECT/SHOT)
+    cmds:
+      - task: film
+        vars:
+          TASK: render-capture
+  film:capture:upload:
+    desc: Publish a capture locally to the capture library (PROJECT/SHOT)
+    cmds:
+      - task: film
+        vars:
+          TASK: upload-capture
+  film:composition:prepare:
+    desc: Prepare the composition stage for a film project (PROJECT)
+    cmds:
+      - task: film
+        vars:
+          TASK: prepare-composition
+  film:composition:price:
+    desc: Estimate composition render cost locally (PROJECT)
+    cmds:
+      - task: film
+        vars:
+          TASK: request-price
+  film:composition:generate:
+    desc: Render the composition master or previs (PROJECT)
+    cmds:
+      - task: film
+        vars:
+          TASK: generate
+  film:review:prepare:
+    desc: Prepare review metadata for a film project (PROJECT)
+    cmds:
+      - task: film
+        vars:
+          TASK: prepare-review
+  film:review:build:
+    desc: Build the review .blend scene (PROJECT)
+    cmds:
+      - task: film
+        vars:
+          TASK: build-review-scene
+  film:export:video:
+    desc: Export a video review package (PROJECT)
+    cmds:
+      - task: film
+        vars:
+          TASK: export-video
+  film:export:render:
+    desc: Render the review scene to MP4 (PROJECT)
+    cmds:
+      - task: film
+        vars:
+          TASK: render-video
+  film:case-study:export:
+    desc: Export a sanitised case study bundle (PROJECT)
+    cmds:
+      - task: film
+        vars:
+          TASK: export-case-study
+  film:case-study:save:
+    desc: Save the case study bundle (PROJECT)
+    cmds:
+      - task: film
+        vars:
+          TASK: save-case-study
+
+  film:pipeline:
+    desc: Run the offline film pipeline start to finish (PROJECT; pass EXTRA_ARGS="--offline")
+    cmds:
+      - task film:shots:prepare
+      - task film:shots:build
+      - task film:timeline:build
+      - task film:capture:render
+      - task film:capture:upload
+      - task film:composition:prepare
+      - task film:composition:price
+      - task film:composition:generate
+      - task film:review:prepare
+      - task film:review:build
+      - task film:export:video
+      - task film:export:render
+      - task film:case-study:export
+      - task film:case-study:save
 
   clean:
     desc: Remove render working output and caches (never touches renders/gallery)
@@ -232,19 +529,55 @@ tasks:
     cmds:
       - docker build -f docker/Dockerfile -t "{{.IMAGE}}" .
 
-  docker:render:
-    desc: Run a preview render inside the container (MODEL/STYLE/SCENE/ANGLES/SAMPLES/RESOLUTION overridable)
+  docker:task:
+    desc: Run any task target inside the render container (TASK=render:preview + var overrides)
     cmds:
       - |
         set -eu
-        MODEL="{{.MODEL}}"
-        STYLE="{{if .STYLE}}{{.STYLE}}{{else}}clean{{end}}"
-        SCENE="{{if .SCENE}}{{.SCENE}}{{else}}studio_clean{{end}}"
-        ANGLES="{{if .ANGLES}}{{.ANGLES}}{{else}}hero{{end}}"
-        SAMPLES="{{if .SAMPLES}}{{.SAMPLES}}{{else}}16{{end}}"
-        RESOLUTION="{{if .RESOLUTION}}{{.RESOLUTION}}{{else}}800{{end}}"
-        set -- task render:preview MODEL="$MODEL" STYLE="$STYLE" SCENE="$SCENE" ANGLES="$ANGLES" SAMPLES="$SAMPLES" RESOLUTION="$RESOLUTION"
+        if [ -z "{{.TASK}}" ]; then
+          echo "Set TASK=<task target>, e.g. TASK=validate." >&2
+          exit 1
+        fi
+        set -- task "{{.TASK}}"
+        set -- "$@" MODEL="{{.MODEL}}" STYLE="{{.STYLE}}" SCENE="{{.SCENE}}" ANGLE="{{.ANGLE}}"
+        set -- "$@" PART="{{.PART}}" ANGLES="{{.ANGLES}}" TIER="{{.TIER}}" SAMPLES="{{.SAMPLES}}"
+        set -- "$@" RESOLUTION="{{.RESOLUTION}}" OUT="{{.OUT}}" EXTRA_ARGS="{{.EXTRA_ARGS}}"
+        set -- "$@" BRIEF="{{.BRIEF}}" DESCRIPTION="{{.DESCRIPTION}}" DENSITY="{{.DENSITY}}"
+        set -- "$@" LLM_MODEL="{{.LLM_MODEL}}" FRAMES="{{.FRAMES}}" FPS="{{.FPS}}" MOTION="{{.MOTION}}"
+        set -- "$@" MODE="{{.MODE}}" FORMAT="{{.FORMAT}}" PROJECT="{{.PROJECT}}" SHOT="{{.SHOT}}"
+        set -- "$@" SHOTS="{{.SHOTS}}" FILM="{{.FILM}}" CURATED="{{.CURATED}}"
         docker compose run --rm render "$@"
+
+  docker:render:
+    desc: Run a preview render inside the container (MODEL/STYLE/SCENE/ANGLES/SAMPLES/RESOLUTION overridable)
+    cmds:
+      - task: docker:task
+        vars:
+          TASK: render:preview
+  docker:360:
+    desc: Run a 360 render inside the container (MODEL/MODE/FRAMES/TIER overridable)
+    cmds:
+      - task: docker:task
+        vars:
+          TASK: render:360
+  docker:clip:
+    desc: Run a clip render inside the container (MODEL/MOTION/FRAMES/FPS/TIER overridable)
+    cmds:
+      - task: docker:task
+        vars:
+          TASK: render:clip
+  docker:blockout:
+    desc: Run a blockout inside the container (BRIEF/DESCRIPTION/DENSITY overridable)
+    cmds:
+      - task: docker:task
+        vars:
+          TASK: blockout
+  docker:film:
+    desc: Run a film stage inside the container (TASK=<subcommand> PROJECT=demo)
+    cmds:
+      - task: docker:task
+        vars:
+          TASK: film
 
   container:shell:
     desc: Open an interactive shell in the render/dev container

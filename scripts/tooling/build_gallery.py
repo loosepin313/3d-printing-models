@@ -133,9 +133,16 @@ def discover_gallery(gallery_dir: Path) -> list[RenderImage]:
         if not path.is_file() or path.suffix.lower() not in IMAGE_SUFFIXES:
             continue
         rel_parts = path.relative_to(gallery_dir).parts
-        if len(rel_parts) < 4:
+        # The render pipeline writes primary renders as <model>/<style>/<file>
+        # and non-primary parts as <model>/<part>/<style>/<file>; the legacy
+        # layout always had four parts (<model>/<stl>/<bucket>/<file>).
+        if len(rel_parts) >= 4:
+            model, stl, bucket, filename = rel_parts[-4:]
+        elif len(rel_parts) == 3:
+            model, bucket, filename = rel_parts
+            stl = ""
+        else:
             continue
-        model, stl, bucket, filename = rel_parts[-4], rel_parts[-3], rel_parts[-2], rel_parts[-1]
         images.append(RenderImage(path, model, stl, bucket, Path(filename).stem))
     return images
 
@@ -187,9 +194,10 @@ def render_gallery_readme(images: list[RenderImage]) -> str:
         lines.append(f"## {model}")
         lines.append("")
         for image in sorted(grouped[model], key=lambda img: (img.stl, img.bucket, img.angle)):
-            alt = f"{image.model} {image.stl} {image.bucket} {image.angle}"
+            part = image.stl or "primary"
+            alt = f"{image.model} {part} {image.bucket} {image.angle}"
             rel = image.relative.as_posix()
-            lines.append(f"### {image.stl} - {image.bucket} - {image.angle}")
+            lines.append(f"### {part} - {image.bucket} - {image.angle}")
             lines.append("")
             lines.append(f"![{alt}]({rel})")
             lines.append("")
@@ -203,7 +211,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--preferred", action="append", default=None, help="Preferred style-scene bucket (repeatable)")
     parser.add_argument("--all", action="store_true", help="Include every discovered render instead of curated subset")
     parser.add_argument("--clean", action="store_true", help="Remove existing gallery contents before copying")
+    parser.add_argument("--index-only", action="store_true", help="Only regenerate the gallery README from existing files")
     args = parser.parse_args(argv)
+    if args.index_only:
+        images = discover_gallery(args.gallery_dir)
+        args.gallery_dir.mkdir(parents=True, exist_ok=True)
+        readme = args.gallery_dir / "README.md"
+        readme.write_text(render_gallery_readme(images), encoding="utf-8")
+        print(f"Indexed {len(images)} gallery render(s) and wrote {readme}.")
+        return 0
     preferred = tuple(args.preferred) if args.preferred else DEFAULT_PREFERRED
     images, readme = build_gallery(
         args.renders_dir,

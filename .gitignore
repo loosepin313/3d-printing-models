@@ -7,6 +7,8 @@ renders/**/*.blend2
 renders/**/*.exr
 !renders/gallery/
 !renders/gallery/**
+!renders/assets/
+!renders/assets/**
 
 # Generated images are ignored anywhere under renders/ except the curated gallery.
 renders/**/*.png
@@ -15,6 +17,8 @@ renders/**/*.jpeg
 renders/**/*.webp
 !renders/gallery/
 !renders/gallery/**
+!renders/assets/
+!renders/assets/**
 
 # Python / tooling caches
 __pycache__/

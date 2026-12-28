@@ -69,3 +69,42 @@ def test_parse_skips_renders_and_dotdirs(tmp_path: Path) -> None:
     (tmp_path / ".cache").mkdir()
     (tmp_path / ".cache" / "x.yaml").write_text("a: [1\n", encoding="utf-8")
     assert validate_repo.parse_config_files(tmp_path) == []
+
+
+def test_pipeline_schema_with_folder_and_parts(tmp_path: Path) -> None:
+    model_dir = tmp_path / "WallHook"
+    model_dir.mkdir()
+    (model_dir / "WallHook-Hook.stl").write_text("placeholder", encoding="utf-8")
+    write_config(
+        tmp_path,
+        """
+models:
+  - id: wall-hook
+    name: "Wall Hook"
+    folder: WallHook
+    parts:
+      - id: WallHook-Hook
+        file: WallHook-Hook.stl
+        primary: true
+""",
+    )
+    assert validate_repo.validate_render_config(tmp_path) == []
+
+
+def test_pipeline_schema_missing_part_file_fails(tmp_path: Path) -> None:
+    model_dir = tmp_path / "WallHook"
+    model_dir.mkdir()
+    write_config(
+        tmp_path,
+        """
+models:
+  - id: wall-hook
+    folder: WallHook
+    parts:
+      - id: WallHook-Hook
+        file: missing.stl
+        primary: true
+""",
+    )
+    errors = validate_repo.validate_render_config(tmp_path)
+    assert any("missing path" in e for e in errors)

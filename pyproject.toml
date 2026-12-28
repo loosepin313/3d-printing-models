@@ -3,7 +3,10 @@ name = "3d-printing-models-tooling"
 version = "0.0.0"
 description = "Repository validation, linting and render tooling for Chris Harris's 3D printing models"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = [
+    "litellm>=1.115.1",
+    "python-dotenv>=1.2.5",
+]
 
 [dependency-groups]
 dev = [
@@ -11,6 +14,8 @@ dev = [
     "ruff==0.17.8",
     "PyYAML==6.0.5",
     "pytest==9.2.0",
+    "Pillow>=11.0.0",
+    "numpy>=2.0.0",
 ]
 
 [tool.uv]
