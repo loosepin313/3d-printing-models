@@ -1,0 +1,272 @@
+# Scene definitions for scripts/render.py.
+#
+# This file is plain data: edit values, add angles, add styles, or add whole
+# scenes without touching Python. Run `blender --background --python
+# scripts/render.py -- --help` for CLI options.
+#
+# Units: coordinates and sizes in `scenes` are multiples of S, where S is the
+# model's largest bounding-box dimension after it is normalized to
+# `defaults.model_size_m` (0.25 m). For example, lift: 0.36 places the model's
+# bottom 0.36 * S above the floor. Light energies are in Watts at the default
+# model size; adjust them if you change `model_size_m` significantly.
+# Colors are sRGB hex strings.
+#
+# Render output path:
+#   <output>/<model-folder>/<stl-stem>/<style>-<scene>/<angle>.png
+
+defaults:
+  output: renders
+  resolution: [1600, 1600]
+  samples: 96
+  engine: CYCLES
+  angles: [hero, front, side]
+  model_size_m: 0.25
+
+# Camera positions around the model. `direction` points from the model toward
+# the camera and is normalized at render time. Add a name here to make a new
+# angle available to every scene via --angles.
+angles:
+  hero:
+    direction: [0.95, -1.35, 0.72]
+  front:
+    direction: [0.0, -1.5, 0.36]
+  side:
+    direction: [1.45, -0.28, 0.36]
+  rear:
+    direction: [-0.42, 1.4, 0.46]
+  top:
+    direction: [0.0, -0.4, 1.7]
+
+# Product materials. A scene can override the environment for a style, but the
+# product material comes from here. Add a style here to make it available to
+# every scene via --style.
+styles:
+  clean:
+    description: Neutral satin finish for clean catalog-style images.
+    product:
+      color: "#d9d4c8"
+      roughness: 0.28
+      metallic: 0.0
+  lifelike:
+    description: Textured filament look with warmer lighting.
+    product:
+      color: "#c05621"
+      roughness: 0.52
+      metallic: 0.0
+      bump: { scale: 210, strength: 0.18 }
+
+# Each scene defines shared `environment` data (world, floor, lights, objects).
+# Optional `styles.<style>.environment` blocks override individual keys for
+# that style; omitted keys fall back to the shared environment.
+scenes:
+  floating:
+    description: Studio product shot with the model floating above a floor.
+    camera: { lens_mm: 58, sensor_mm: 36, margin: 1.2, fstop: 5.6, dof: false }
+    model: { lift: 0.36 }
+    environment:
+      world: { color: "#c5c2bd", strength: 0.55 }
+      floor:
+        z: 0.0
+        size: 30.0
+        color: "#b8b3aa"
+        roughness: 0.68
+      lights:
+        - { name: Key, location: [2.4, -2.6, 3.4], energy: 7.6, size: 2.4, color: "#fffcf6" }
+        - { name: Fill, location: [-3.0, -1.8, 2.0], energy: 2.8, size: 3.0, color: "#f3f9ff" }
+        - { name: Rim, location: [-1.2, 3.2, 3.0], energy: 5.2, size: 1.8, color: "#fffdf9" }
+    styles:
+      lifelike:
+        camera: { dof: true }
+        environment:
+          world: { color: "#2c303c", strength: 0.45 }
+          floor:
+            color: "#26272c"
+            roughness: 0.55
+          lights:
+            - { name: Key, location: [2.4, -2.4, 3.2], energy: 8.4, size: 2.0, color: "#fff7ed" }
+            - { name: Fill, location: [-3.0, -1.6, 1.8], energy: 2.4, size: 3.0, color: "#ddedff" }
+            - { name: Rim, location: [-0.6, 3.0, 2.8], energy: 7.2, size: 1.6, color: "#ffc490" }
+            - { name: FloorAmberBounce, location: [-0.85, 1.7, 0.1], energy: 0.6, size: 0.9, color: "#ffc486" }
+            - { name: FloorTealBounce, location: [0.85, 1.7, 0.1], energy: 0.44, size: 0.9, color: "#86ecff" }
+          objects:
+            - name: GlowStripAmber
+              type: box
+              size: [0.9, 0.03, 0.015]
+              location: [-0.85, 1.7, 0.008]
+              material: { color: "#ff8a3d", roughness: 0.4, emission: "#ff8a3d", emission_strength: 14.0 }
+            - name: GlowStripTeal
+              type: box
+              size: [0.9, 0.03, 0.015]
+              location: [0.85, 1.7, 0.008]
+              material: { color: "#3dd6ff", roughness: 0.4, emission: "#3dd6ff", emission_strength: 12.0 }
+
+  homelab:
+    description: In-situ desk shot with a stylised PC tower and server rack behind the model.
+    camera: { lens_mm: 58, sensor_mm: 36, margin: 1.36, fstop: 4.5, dof: true }
+    model: { lift: 0.0 }
+    environment:
+      world: { color: "#272b32", strength: 0.35 }
+      floor:
+        z: 0.0
+        size: 12.0
+        color: "#3a352f"
+        roughness: 0.55
+      lights:
+        - { name: Key, location: [2.6, -2.8, 3.6], energy: 11.2, size: 2.2, color: "#fff9f1" }
+        - { name: Fill, location: [-3.2, -1.8, 2.2], energy: 3.4, size: 3.2, color: "#e2f1ff" }
+        - { name: Rim, location: [-0.8, 3.4, 3.2], energy: 7.6, size: 1.8, color: "#ffce9e" }
+        - { name: Overhead, location: [0.0, 0.2, 5.2], energy: 6.4, size: 3.6, color: "#f3f7ff" }
+        - { name: RackBounce, location: [-1.5, 1.4, 1.0], energy: 0.8, size: 0.9, color: "#c4f3ff" }
+        - { name: PcBounce, location: [1.45, 1.5, 1.4], energy: 0.9, size: 0.9, color: "#ffd395" }
+      objects:
+        - name: BackWall
+          type: plane
+          size: [12.0, 8.0]
+          location: [0.0, 6.0, 4.0]
+          rotation: [90, 0, 0]
+          material: { color: "#4b5058", roughness: 0.8 }
+        - name: FrontWall
+          type: plane
+          size: [12.0, 8.0]
+          location: [0.0, -6.0, 4.0]
+          rotation: [90, 0, 0]
+          material: { color: "#4b5058", roughness: 0.8 }
+        - name: LeftWall
+          type: plane
+          size: [12.0, 8.0]
+          location: [-6.0, 0.0, 4.0]
+          rotation: [90, 0, 90]
+          material: { color: "#4b5058", roughness: 0.8 }
+        - name: RightWall
+          type: plane
+          size: [12.0, 8.0]
+          location: [6.0, 0.0, 4.0]
+          rotation: [90, 0, -90]
+          material: { color: "#4b5058", roughness: 0.8 }
+        - name: Ceiling
+          type: plane
+          size: [12.0, 12.0]
+          location: [0.0, 0.0, 8.0]
+          material: { color: "#22252a", roughness: 0.9 }
+        - name: DeskMat
+          type: plane
+          size: [2.6, 2.0]
+          location: [0.0, 0.05, 0.004]
+          material: { color: "#2a2c30", roughness: 0.75 }
+        - name: PcTower
+          type: box
+          size: [0.85, 1.9, 2.75]
+          location: [1.45, 1.65, 1.375]
+          bevel: 0.02
+          material: { color: "#1d1f23", roughness: 0.35, metallic: 0.35 }
+        - name: PcBay1
+          type: box
+          size: [0.6, 0.03, 0.14]
+          location: [1.45, 0.69, 0.45]
+          bevel: 0.005
+          material: { color: "#2c3036", roughness: 0.4, metallic: 0.2 }
+        - name: PcBay2
+          type: box
+          size: [0.6, 0.03, 0.14]
+          location: [1.45, 0.69, 0.71]
+          bevel: 0.005
+          material: { color: "#2c3036", roughness: 0.4, metallic: 0.2 }
+        - name: PcBay3
+          type: box
+          size: [0.6, 0.03, 0.14]
+          location: [1.45, 0.69, 0.97]
+          bevel: 0.005
+          material: { color: "#2c3036", roughness: 0.4, metallic: 0.2 }
+        - name: PcBay4
+          type: box
+          size: [0.6, 0.03, 0.14]
+          location: [1.45, 0.69, 1.23]
+          bevel: 0.005
+          material: { color: "#2c3036", roughness: 0.4, metallic: 0.2 }
+        - name: PcLedStrip
+          type: box
+          size: [0.025, 0.012, 1.9]
+          location: [1.756, 0.688, 1.55]
+          material: { color: "#ffb04a", roughness: 0.3, emission: "#ffb04a", emission_strength: 12.0 }
+        - name: PcPowerLed
+          type: box
+          size: [0.05, 0.012, 0.05]
+          location: [1.45, 0.688, 2.45]
+          material: { color: "#58e1ff", roughness: 0.3, emission: "#58e1ff", emission_strength: 10.0 }
+        - name: RackBody
+          type: box
+          size: [0.85, 1.05, 3.1]
+          location: [-1.5, 1.65, 1.55]
+          bevel: 0.015
+          material: { color: "#24272c", roughness: 0.42, metallic: 0.3 }
+        - name: RackBlade1
+          type: box
+          size: [0.72, 0.03, 0.22]
+          location: [-1.5, 1.115, 0.34]
+          bevel: 0.008
+          material: { color: "#333840", roughness: 0.38, metallic: 0.2 }
+        - name: RackBlade2
+          type: box
+          size: [0.72, 0.03, 0.22]
+          location: [-1.5, 1.115, 0.76]
+          bevel: 0.008
+          material: { color: "#333840", roughness: 0.38, metallic: 0.2 }
+        - name: RackBlade3
+          type: box
+          size: [0.72, 0.03, 0.22]
+          location: [-1.5, 1.115, 1.18]
+          bevel: 0.008
+          material: { color: "#333840", roughness: 0.38, metallic: 0.2 }
+        - name: RackBlade4
+          type: box
+          size: [0.72, 0.03, 0.22]
+          location: [-1.5, 1.115, 1.60]
+          bevel: 0.008
+          material: { color: "#333840", roughness: 0.38, metallic: 0.2 }
+        - name: RackBlade5
+          type: box
+          size: [0.72, 0.03, 0.22]
+          location: [-1.5, 1.115, 2.02]
+          bevel: 0.008
+          material: { color: "#333840", roughness: 0.38, metallic: 0.2 }
+        - name: RackBlade6
+          type: box
+          size: [0.72, 0.03, 0.22]
+          location: [-1.5, 1.115, 2.44]
+          bevel: 0.008
+          material: { color: "#333840", roughness: 0.38, metallic: 0.2 }
+        - name: RackLed1
+          type: box
+          size: [0.035, 0.012, 0.035]
+          location: [-1.22, 1.111, 0.34]
+          material: { color: "#6dff8a", roughness: 0.3, emission: "#6dff8a", emission_strength: 8.0 }
+        - name: RackLed2
+          type: box
+          size: [0.035, 0.012, 0.035]
+          location: [-1.22, 1.111, 0.76]
+          material: { color: "#58e1ff", roughness: 0.3, emission: "#58e1ff", emission_strength: 10.0 }
+        - name: RackLed3
+          type: box
+          size: [0.035, 0.012, 0.035]
+          location: [-1.22, 1.111, 1.18]
+          material: { color: "#6dff8a", roughness: 0.3, emission: "#6dff8a", emission_strength: 8.0 }
+        - name: RackLed4
+          type: box
+          size: [0.035, 0.012, 0.035]
+          location: [-1.22, 1.111, 1.60]
+          material: { color: "#58e1ff", roughness: 0.3, emission: "#58e1ff", emission_strength: 10.0 }
+        - name: RackLed5
+          type: box
+          size: [0.035, 0.012, 0.035]
+          location: [-1.22, 1.111, 2.02]
+          material: { color: "#6dff8a", roughness: 0.3, emission: "#6dff8a", emission_strength: 8.0 }
+        - name: RackLed6
+          type: box
+          size: [0.035, 0.012, 0.035]
+          location: [-1.22, 1.111, 2.44]
+          material: { color: "#58e1ff", roughness: 0.3, emission: "#58e1ff", emission_strength: 10.0 }
+        - name: RackLedStrip
+          type: box
+          size: [0.02, 0.012, 2.4]
+          location: [-1.84, 1.111, 1.55]
+          material: { color: "#ffb04a", roughness: 0.3, emission: "#ffb04a", emission_strength: 12.0 }
